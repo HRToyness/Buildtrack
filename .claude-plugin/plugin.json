@@ -1,6 +1,6 @@
 {
   "name": "buildtrack",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Tracks a build in phases and steps, logs Claude's and your time and cost through hooks, and keeps a rolling forecast with live agent ETAs in the status line.",
   "author": {
     "name": "Toyness IT"

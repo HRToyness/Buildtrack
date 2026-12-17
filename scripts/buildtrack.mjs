@@ -344,7 +344,7 @@ function statusline() {
     if (m.finish && m.rem.ai + m.rem.me > 0) parts.push(`done ~${new Date(m.finish).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
     out.push(`▣ ${m.plan.project || path.basename(root)} ${parts.join(dim(' · '))}`);
     const ag = m.live.filter((l) => l.kind === 'agent' || l.eta);
-    if (ag.length) out.push(dim('⟳ ' + ag.slice(0, 4).map((l) => {
+    if (ag.length) out.push(dim('↻ ' + ag.slice(0, 4).map((l) => {
       const e = l.eta, tail = !e ? '' : e.over ? ' overdue' : ` ~${fs_(e.left)} left`;
       return `${l.label}${l.kind === 'agent' && l.desc ? ` "${pad(l.desc, 22).trimEnd()}"` : ''} ${fs_(l.elapsed)}${tail}`;
     }).join(' · ') + (ag.length > 4 ? ` · +${ag.length - 4}` : '')));
