@@ -1,0 +1,14 @@
+{
+  "name": "toyness",
+  "owner": {
+    "name": "Toyness IT"
+  },
+  "plugins": [
+    {
+      "name": "buildtrack",
+      "source": "./",
+      "description": "Build progress, time, cost and forecast tracking for Claude Code."
+    }
+  ],
+  "description": "Toyness IT plugins for Claude Code."
+}

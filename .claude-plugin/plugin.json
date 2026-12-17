@@ -1,0 +1,44 @@
+{
+  "name": "buildtrack",
+  "version": "0.2.0",
+  "description": "Tracks a build in phases and steps, logs Claude's and your time and cost through hooks, and keeps a rolling forecast with live agent ETAs in the status line.",
+  "author": {
+    "name": "Toyness IT"
+  },
+  "repository": "https://github.com/HRToyness/buildtrack",
+  "userConfig": {
+    "hourly_rate": {
+      "type": "number",
+      "title": "Your hourly rate",
+      "description": "Used to put a value on your own time. Leave at 0 to track hours only.",
+      "default": 0,
+      "min": 0
+    },
+    "currency": {
+      "type": "string",
+      "title": "Currency of your rate",
+      "description": "EUR, USD or GBP.",
+      "default": "EUR"
+    },
+    "usd_rate": {
+      "type": "number",
+      "title": "Value of 1 US dollar in your currency (optional)",
+      "description": "AI cost is reported in dollars. Fill this in to also see one combined total; leave at 0 to show the two amounts separately.",
+      "default": 0,
+      "min": 0
+    },
+    "idle_cap_min": {
+      "type": "number",
+      "title": "Idle cap in minutes",
+      "description": "A gap before your prompt up to this long counts as your working time. Longer gaps count as two minutes.",
+      "default": 10,
+      "min": 1
+    },
+    "status_line": {
+      "type": "boolean",
+      "title": "Install the buildtrack status line",
+      "description": "Sets statusLine in your Claude Code user settings at the next session start. A backup is written and an existing status line is kept and shown above it.",
+      "default": true
+    }
+  }
+}
