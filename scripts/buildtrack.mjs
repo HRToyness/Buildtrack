@@ -184,6 +184,7 @@ function compute(root, T = now()) {
     return (S[s] && f(S[s].ch)) || f(def);
   };
   const pieces = []; // {end, min} for the throughput window
+  const busy = []; // every interval in which Claude was working, for elapsed time
   const add = (a, b, s, k) => {
     if (!(b > a)) return;
     const cuts = [...(S[s]?.ch || []), ...def].map((c) => c.t).filter((t) => t > a && t < b).sort((p, q) => p - q);
@@ -191,6 +192,7 @@ function compute(root, T = now()) {
     for (let i = 0; i < pts.length - 1; i++) {
       const m = (pts[i + 1] - pts[i]) / MIN;
       (byId.get(stepAt(s, pts[i])) || un)[k] += m;
+      if (k === 'ai') busy.push([pts[i], pts[i + 1]]);
       pieces.push({ end: pts[i + 1], min: m });
     }
   };
@@ -218,6 +220,7 @@ function compute(root, T = now()) {
     const m = (b - r.start) / MIN;
     (byId.get(r.step) || un).ai += m;
     pieces.push({ end: b, min: m });
+    busy.push([r.start, b]);
   }
   for (const r of raw) {
     if (r.k !== 'ai') continue;
@@ -296,9 +299,14 @@ function compute(root, T = now()) {
     live.push({ kind: 'turn', label: 'main turn', desc: String(r.s).slice(0, 6), elapsed: el, eta: eta(h.turns, el), step: stepAt(r.s, T) });
   }
 
+  // Work versus elapsed: agents running side by side add up as work, but you only wait once.
+  let wall = 0, upto = 0;
+  for (const [a, b] of busy.sort((p, q) => p[0] - q[0])) { const from = Math.max(a, upto); if (b > from) { wall += (b - from) / MIN; upto = b; } }
+  const par = wall > 0 ? Math.max(1, spent.ai / wall) : 1;
+  const left = rem.ai / par + rem.me; // waiting time from here, at the parallelism seen so far
   const effAll = estAiAll + estMeAll;
   return {
-    cfg, plan, steps, un, spent, rem, fAi, fMe, perDay, span, finish, live, scope,
+    cfg, plan, steps, un, spent, rem, fAi, fMe, perDay, span, finish, live, scope, wall, par, left,
     pct: effAll > 0 ? effDone / effAll : 0, nDone: done.length,
     active: steps.filter((s) => s.status === 'active'), next: steps.find((s) => s.status === 'todo'),
     youCost: (m) => (cfg.hourlyRate > 0 ? (m / 60) * cfg.hourlyRate : null),
@@ -338,8 +346,8 @@ function report(root) {
   L.push('');
   const yc = m.youCost(m.spent.me), ycr = m.youCost(m.rem.me);
   const total = (u, y) => (c.usdToCurrency && u != null && y != null ? ` · total ${cur(u * c.usdToCurrency + y, c.currency)}` : '');
-  L.push(`Spent      Claude ${fd(m.spent.ai)} · you ${fd(m.spent.me)} · AI ${usd(m.spent.usd)}${yc != null ? ` · you ${cur(yc, c.currency)}` : ''}${total(m.spent.usd, yc)}`);
-  L.push(`Remaining  Claude ~${fd(m.rem.ai)} · you ~${fd(m.rem.me)} · AI ~${usd(m.rem.usd)}${ycr != null ? ` · you ~${cur(ycr, c.currency)}` : ''}${total(m.rem.usd, ycr)}`);
+  L.push(`Spent      Claude ${fd(m.spent.ai)} of work in ${fd(m.wall)} elapsed${m.par >= 1.05 ? ` (${m.par.toFixed(1)} agents at once on average)` : ''} · you ${fd(m.spent.me)} · AI ${usd(m.spent.usd)}${yc != null ? ` · you ${cur(yc, c.currency)}` : ''}${total(m.spent.usd, yc)}`);
+  L.push(`Remaining  Claude ~${fd(m.rem.ai)} of work${m.par >= 1.05 ? `, ~${fd(m.rem.ai / m.par)} elapsed at that rate` : ''} · you ~${fd(m.rem.me)} · AI ~${usd(m.rem.usd)}${ycr != null ? ` · you ~${cur(ycr, c.currency)}` : ''}${total(m.rem.usd, ycr)}`);
   L.push(`Pace       Claude ×${m.fAi.toFixed(2)}, you ×${m.fMe.toFixed(2)} versus estimate (${m.nDone} done step${m.nDone === 1 ? '' : 's'}) · ${fd(m.perDay)} build time per day over the last ${m.span}d`);
   L.push(`Finish     ${m.finish ? (m.rem.ai + m.rem.me <= 0 ? 'done' : `~ ${fdate(m.finish)} at this pace`) : 'not enough activity yet for a date'}`);
   if (m.scope.length > 1) {
@@ -352,10 +360,10 @@ function report(root) {
 function reportAll() {
   const roots = (rj(P(HOME, 'projects.json'), []) || []).filter((r) => fs.existsSync(P(r, '.buildtrack', 'plan.json')));
   if (!roots.length) return 'No tracked projects yet.';
-  const L = [`${pad('Project', 26)}${pad('progress', 28)}${rpad('spent', 8)}${rpad('left', 8)}${rpad('AI cost', 9)}  finish`];
+  const L = [`${pad('Project', 26)}${pad('progress', 28)}${rpad('elapsed', 8)}${rpad('left', 8)}${rpad('AI cost', 9)}  finish`];
   for (const r of roots) {
     const m = compute(r);
-    L.push(`${pad(m.plan.project || path.basename(r), 26)}${bar(m.pct, 20)} ${rpad(Math.round(m.pct * 100) + '%', 4)}   ${rpad(fd(m.spent.ai + m.spent.me), 8)}${rpad(fd(m.rem.ai + m.rem.me), 8)}${rpad(usd(m.spent.usd), 9)}  ${m.finish ? fdate(m.finish) : '–'}`);
+    L.push(`${pad(m.plan.project || path.basename(r), 26)}${bar(m.pct, 20)} ${rpad(Math.round(m.pct * 100) + '%', 4)}   ${rpad(fd(m.wall + m.spent.me), 8)}${rpad(fd(m.left), 8)}${rpad(usd(m.spent.usd), 9)}  ${m.finish ? fdate(m.finish) : '–'}`);
   }
   return L.join('\n');
 }
@@ -386,7 +394,7 @@ function statusline() {
     const a = m.stepOf(s) || m.active[0];
     const parts = [`${grn(bar(m.pct, 10))} ${Math.round(m.pct * 100)}%`];
     parts.push(m.active.length > 1 ? `${m.active.length} steps active (${m.active.map((x) => x.id).join(', ')})` : a ? `${a.id} ${pad(a.name, 24).trimEnd()} ${fd(a.ai + a.me)}/~${fd(a.ai + a.me + a.remAi + a.remMe)}` : m.next ? `next ${m.next.id} ${pad(m.next.name, 24).trimEnd()}` : 'plan complete');
-    parts.push(`left ~${fd(m.rem.ai + m.rem.me)}`);
+    parts.push(`left ~${fd(m.left)}`);
     parts.push(`AI ${usd(m.spent.usd)}${m.rem.usd != null ? `+~${usd(m.rem.usd)}` : ''}`);
     if (m.finish && m.rem.ai + m.rem.me > 0) parts.push(`done ~${new Date(m.finish).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
     out.push(`▣ ${m.plan.project || path.basename(root)} ${parts.join(dim(' · '))}`);
@@ -597,7 +605,7 @@ function main() {
       if (!st) throw new Error(`No step "${id}" in the plan.`);
       log(r, { e: cmd === 'start' ? 'step_start' : 'step_done', step: id, s: sid });
       const m = compute(r);
-      console.log(`buildtrack: ${cmd === 'start' ? 'started' : 'done'} ${id} ${st.name} · ${Math.round(m.pct * 100)}% · ~${fd(m.rem.ai + m.rem.me)} left${m.next ? ` · next ${m.next.id} ${m.next.name}` : ''}`);
+      console.log(`buildtrack: ${cmd === 'start' ? 'started' : 'done'} ${id} ${st.name} · ${Math.round(m.pct * 100)}% · ~${fd(m.left)} left${m.next ? ` · next ${m.next.id} ${m.next.name}` : ''}`);
       return;
     }
     case 'validate': console.log(validate(findRoot(process.cwd()) || process.cwd())); return;

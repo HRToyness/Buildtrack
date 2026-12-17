@@ -32,6 +32,7 @@ In each project you want tracked, run `/buildtrack:plan`. Projects without a `.b
 | Your time | The gap between Claude's last activity and your next prompt in the same session. A gap longer than the idle cap (10 minutes by default) counts as two minutes. Parallel sessions never count you twice. |
 | AI cost | The session cost Claude Code reports to the status line. Sessions with no status line (headless runs) fall back to transcript tokens times the price list in the script. On a subscription this is an API-equivalent figure, not your bill. Claude Code reports one cost per session, so while subagents run in parallel the cost is shared equally between the steps they are on. |
 | Remaining | Estimates of open steps, scaled by actual versus estimate on finished steps, plus the share of work done outside any step. |
+| Work and elapsed | Agents that run side by side add up as work, which is what drives cost. Elapsed is the clock time in which any of them was busy. "Left" in the status line is elapsed time, at the average number of agents at once so far. |
 | Finish date | Remaining work divided by your average build time per day over the last 14 days. |
 | Agent and turn estimates | The median remaining time of past runs of the same agent type that lasted longer than this one already has. Needs three past runs. |
 
