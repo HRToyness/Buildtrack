@@ -42,6 +42,10 @@ A good step is one session's worth of work with a clear finish (acceptance crite
 
 ## Estimating
 
+`est.ai` is agent working time, not how long a developer would take. Measured on a real subagent-driven build, a step that one subagent implements and another reviews took 3 to 10 minutes when it was plain scaffolding or CRUD, and 20 to 50 minutes when it was core logic with two or three review and fix rounds. Estimates written at human scale come out four to twenty times too high.
+
+`est.me` is the user's own attention. In an autonomous subagent-driven build that is a few minutes per step, mostly at phase boundaries. Only steps the user must do by hand (testing on a device, a decision, a review of a design) deserve more.
+
 Estimate each step on its own, from its spec, and do not pad. Buildtrack compares finished steps with their estimates and scales everything that is left, so a consistent bias corrects itself, while padding hides it. For a project that already has finished steps, run `node ~/.claude/buildtrack/buildtrack.mjs report` first and estimate new steps on the same scale as the old estimates, not the corrected one.
 
 ## Updating an existing plan
@@ -57,3 +61,5 @@ Estimate each step on its own, from its spec, and do not pad. Buildtrack compare
 3. Tell the user the two totals and ask them to correct any step estimate that looks wrong to them. Their feel for their own review time is better than yours.
 
 From then on, when you begin a step run `node ~/.claude/buildtrack/buildtrack.mjs start <id>`, and when it is finished run `... done <id>`. Sessions are reminded of this automatically.
+
+When a step is handed to a subagent, start the subagent's description with the step id ("2.3 week grid"), for reviews and fix rounds too. That is how its time and cost are booked on the right step when several steps run in parallel.

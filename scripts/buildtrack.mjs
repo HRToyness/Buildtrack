@@ -115,7 +115,7 @@ function compute(root, T = now()) {
     steps.push(o); byId.set(o.id, o);
   }
   const un = { ai: 0, me: 0, usd: 0 }; // work outside any step
-  const S = {}, def = [], raw = [], costs = [], agents = new Map(), scope = [];
+  const S = {}, def = [], raw = [], costs = [], runs = [], scope = [], starts = [];
   const ss = (id) => (S[id] ??= { ch: [], open: null, last: null, ended: false });
   const last = (arr) => (arr.length ? arr[arr.length - 1].step : null);
   const slSess = new Set(evs.filter((e) => e.e === 'cost' && e.src === 'sl').map((e) => e.s));
@@ -125,15 +125,16 @@ function compute(root, T = now()) {
     switch (e.e) {
       case 'step_start': {
         const st = byId.get(String(e.step));
-        if (st) { st.status = 'active'; st.startedAt ??= e.t; delete st.doneAt; }
+        if (st) { st.status = 'active'; st.startedAt ??= e.t; delete st.doneAt; (st.win ??= []).push({ a: e.t, b: null }); }
+        starts.push({ t: e.t, s: e.s, step: String(e.step) });
         def.push({ t: e.t, step: String(e.step) });
         if (x) x.ch.push({ t: e.t, step: String(e.step) });
         break;
       }
-      case 'bind': if (x) x.ch.push({ t: e.t, step: String(e.step) }); break;
+      case 'bind': if (x && byId.has(String(e.step))) x.ch.push({ t: e.t, step: String(e.step) }); break;
       case 'step_done': {
         const id = String(e.step), st = byId.get(id);
-        if (st) { st.status = 'done'; st.doneAt = e.t; }
+        if (st) { st.status = 'done'; st.doneAt = e.t; const w = st.win?.[st.win.length - 1]; if (w && w.b == null) w.b = e.t; }
         if (last(def) === id) def.push({ t: e.t, step: null });
         for (const y of Object.values(S)) if (last(y.ch) === id) y.ch.push({ t: e.t, step: null });
         break;
@@ -156,8 +157,14 @@ function compute(root, T = now()) {
       case 'session_start': if (x) x.ended = false; break;
       case 'cost': costs.push(e); break;
       case 'tok': if (!slSess.has(e.s)) costs.push(e); break;
-      case 'agent_start': agents.set(e.id, { id: e.id, s: e.s, type: e.type || 'agent', desc: e.desc || '', start: e.t }); break;
-      case 'agent_stop': { const a = agents.get(e.id); if (a) a.end = e.t; break; }
+      case 'agent_start': {
+        // A resumed subagent keeps its id, so it inherits the description and step of its first run.
+        const prev = runs.filter((r) => r.id === e.id).pop();
+        if (prev && prev.end == null) prev.end = e.t;
+        runs.push({ id: e.id, s: e.s, type: e.type || prev?.type || 'agent', desc: e.desc || prev?.desc || '', start: e.t, end: null, prev });
+        break;
+      }
+      case 'agent_stop': { const r = runs.filter((r) => r.id === e.id && r.end == null).pop(); if (r) r.end = e.t; break; }
       case 'plan': scope.push(e); break;
     }
     if (x) x.last = e.t;
@@ -187,14 +194,54 @@ function compute(root, T = now()) {
       pieces.push({ end: pts[i + 1], min: m });
     }
   };
-  for (const r of raw) if (r.k === 'ai') add(r.a, r.b, r.s, 'ai');
+  // Which step a subagent works on: its own earlier run, a step id in its description, a step
+  // started in the same few seconds, or else whatever step the session is on.
+  const activeAt = (st, t) => (st.win || []).some((w) => w.a <= t + 2000 && (w.b == null || w.b >= t));
+  for (const r of runs) {
+    if (r.prev) { r.step = r.prev.step; continue; }
+    let id = null;
+    for (const tok of r.desc.match(/\d+(?:\.\d+)*/g) || []) {
+      if (byId.has(tok)) { id = tok; break; }
+      const c = steps.filter((st) => st.id.endsWith('.' + tok) && activeAt(st, r.start));
+      if (c.length === 1) { id = c[0].id; break; }
+    }
+    if (!id) { const near = starts.filter((x) => x.s === r.s && Math.abs(x.t - r.start) <= 5000); if (near.length === 1) id = near[0].step; }
+    r.step = id || stepAt(r.s, r.start);
+  }
+  // Claude time = every subagent run, plus the main session's turns while no subagent of it runs
+  // (otherwise a main session that waits on its subagents would be counted twice).
+  for (const r of runs) {
+    const live = r.end == null && !S[r.s]?.ended && T - r.start < 6 * 3600000;
+    r.live = live;
+    const b = r.end ?? (live ? T : null);
+    if (b == null || !(b > r.start)) continue;
+    const m = (b - r.start) / MIN;
+    (byId.get(r.step) || un).ai += m;
+    pieces.push({ end: b, min: m });
+  }
+  for (const r of raw) {
+    if (r.k !== 'ai') continue;
+    let segs = [[r.a, r.b]];
+    for (const g of runs) {
+      if (g.s !== r.s) continue;
+      const ga = g.start, gb = g.end ?? (g.live ? T : g.start);
+      segs = segs.flatMap(([a, b2]) => (gb <= a || ga >= b2 ? [[a, b2]] : [[a, Math.min(ga, b2)], [Math.max(gb, a), b2]].filter(([p, q]) => q > p)));
+    }
+    for (const [a, b2] of segs) add(a, b2, r.s, 'ai');
+  }
   // Your time is a union across sessions, so two parallel sessions never double count you.
   let end = 0;
   for (const r of raw.filter((r) => r.k === 'me').sort((p, q) => p.a - q.a)) {
     const a = Math.max(r.a, end);
     if (r.b > a) { add(a, r.b, r.s, 'me'); end = r.b; }
   }
-  for (const c of costs) (byId.get(stepAt(c.s, c.t)) || un).usd += +c.usd || 0;
+  // The session reports one cost for everything in it, so a cost that arrives while subagents
+  // run is shared equally between the steps those subagents are on.
+  for (const c of costs) {
+    const on = [...new Set(runs.filter((r) => r.s === c.s && r.start <= c.t && (r.end ?? (r.live ? T : r.start)) >= c.t).map((r) => r.step))];
+    const ids = on.length ? on : [stepAt(c.s, c.t)];
+    for (const id of ids) (byId.get(id) || un).usd += (+c.usd || 0) / ids.length;
+  }
 
   // ---- forecast ----
   const sum = (arr, f) => arr.reduce((n, x) => n + f(x), 0);
@@ -203,7 +250,7 @@ function compute(root, T = now()) {
   const factor = (k, estK, estAll) => {
     const d = done.filter((s) => s[estK] > 0);
     if (!d.length) return 1;
-    const prior = 0.15 * estAll; // early on, lean on the plan; later, on the actuals
+    const prior = estAll / Math.max(1, steps.length); // one average step of trust in the plan, then the actuals take over
     return (sum(d, (s) => s[k]) + prior) / (sum(d, (s) => s[estK]) + prior);
   };
   const fAi = factor('ai', 'estAi', estAiAll), fMe = factor('me', 'estMe', estMeAll);
@@ -238,8 +285,8 @@ function compute(root, T = now()) {
 
   const h = hist();
   const live = [];
-  for (const a of agents.values()) {
-    if (a.end || T - a.start > 6 * 3600000 || S[a.s]?.ended) continue;
+  for (const a of runs) {
+    if (!a.live) continue;
     const el = (T - a.start) / 1000;
     const samples = (h.agents?.[a.type]?.length >= 3 ? h.agents[a.type] : Object.values(h.agents || {}).flat());
     live.push({ kind: 'agent', label: a.type, desc: a.desc, elapsed: el, eta: eta(samples, el) });
@@ -338,7 +385,7 @@ function statusline() {
     const m = compute(root), dim = (x) => `\x1b[2m${x}\x1b[0m`, grn = (x) => `\x1b[32m${x}\x1b[0m`;
     const a = m.stepOf(s) || m.active[0];
     const parts = [`${grn(bar(m.pct, 10))} ${Math.round(m.pct * 100)}%`];
-    parts.push(a ? `${a.id} ${pad(a.name, 24).trimEnd()} ${fd(a.ai + a.me)}/~${fd(a.ai + a.me + a.remAi + a.remMe)}` : m.next ? `next ${m.next.id} ${pad(m.next.name, 24).trimEnd()}` : 'plan complete');
+    parts.push(m.active.length > 1 ? `${m.active.length} steps active (${m.active.map((x) => x.id).join(', ')})` : a ? `${a.id} ${pad(a.name, 24).trimEnd()} ${fd(a.ai + a.me)}/~${fd(a.ai + a.me + a.remAi + a.remMe)}` : m.next ? `next ${m.next.id} ${pad(m.next.name, 24).trimEnd()}` : 'plan complete');
     parts.push(`left ~${fd(m.rem.ai + m.rem.me)}`);
     parts.push(`AI ${usd(m.spent.usd)}${m.rem.usd != null ? `+~${usd(m.rem.usd)}` : ''}`);
     if (m.finish && m.rem.ai + m.rem.me > 0) parts.push(`done ~${new Date(m.finish).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
@@ -366,6 +413,7 @@ function ingest(root, inp) {
   const s = inp.session_id, tp = inp.transcript_path;
   if (!s || !tp) return;
   const C = cacheDir(root), lock = P(C, `tok-${s}.lock`);
+  if (fs.existsSync(P(C, `cost-${s}.json`))) return;
   try { fs.mkdirSync(lock); } catch { try { if (now() - fs.statSync(lock).mtimeMs < 30000) return; } catch { return; } }
   try {
     const files = new Set([tp]);
@@ -407,6 +455,7 @@ function context(root) {
     a ? `Active: ${a}.` : '', m.next ? `Next: ${m.next.id} ${m.next.name}.` : '',
     `When you begin a plan step run \`${cmd} start <id>\`. When its acceptance criteria pass run \`${cmd} done <id>\`.`,
     'Never mark a step done for partial work. Work that belongs to no step needs no command.',
+    'When you hand a step to a subagent, start the subagent description with the step id (for example "2.3 week grid"), also for reviews and fix rounds, so its time and cost land on that step.',
   ].filter(Boolean).join(' ') + '\n';
 }
 function hook() {
